@@ -8,7 +8,8 @@
 //   clips: [{ id, kind: 'main'|'video'|'image'|'bg', src, srcIn, base, dur, bg }]  — основная дорожка, без пустот
 //   voice: 'voice.wav' | null   — голос привязан к клипам через base
 //   music: { src, start, srcIn, dur, volume } | null
-//   original, outputs, stickers
+//   original, outputs, stickers,
+//   style  — вид текстов, движение и накладки (style.js), output — форматы и качество файла
 // }
 //
 // «Время исходника» (base): у ролика из видео — время порезанного видео и голоса,
@@ -105,11 +106,28 @@ export function mapPlan(project) {
   }
 }
 
+/** Места внутри клипов, где вырезаны паузы (plan.cuts), во времени ролика: там ставятся переходы */
+export function mapCuts(project) {
+  const placed = layout(project.clips)
+  return (project.plan.cuts || []).map((t) => mapTime(placed, t)).filter((m) => m && m.at > 0.5).map((m) => round(m.at)).sort((a, b) => a - b)
+}
+
+/** Дорожка звуков одной строкой для адреса /sfx.wav: «c5.t256» — клик на 0,05 с, машинка на 2,56 с */
+const SFX_CODE = { click: 'c', type: 't', pop: 'p', whoosh: 'w' }
+export const sfxQuery = (plan, durationSec) => {
+  const list = (plan.sfx || []).filter((s) => SFX_CODE[s.kind] && s.t < durationSec).map((s) => SFX_CODE[s.kind] + Math.round(s.t * 100))
+  return list.length ? `d=${Math.ceil(durationSec * 100)}&e=${list.join('.')}` : ''
+}
+export function parseSfx(query) {
+  const kind = Object.fromEntries(Object.entries(SFX_CODE).map(([k, c]) => [c, k]))
+  return { durationSec: Math.min(3600, Number(query.get('d')) / 100 || 0), events: String(query.get('e') || '').split('.').slice(0, 4000).map((x) => ({ kind: kind[x[0]], t: Number(x.slice(1)) / 100 })).filter((x) => x.kind && x.t >= 0) }
+}
+
 /**
- * Свойства композиции Farm. url(src, project) — адрес файла проекта: в редакторе лёгкая копия 540p,
+ * Свойства композиции ролика. url(src, project) — адрес файла проекта: в редакторе лёгкая копия 540p,
  * при финальной сборке — полный файл.
  */
-export function projectToProps(project, { url, memes = {}, sfx = {}, musicFallback = null, rollerSrc = null, fontSrc = null, captionColor, style = null, fontFaces = null } = {}) {
+export function projectToProps(project, { url, blur = () => null, memes = {}, sfxUrl = null, rollerSrc = null, fontSrc = null, logoSrc = null, captionColor, style = null, fontFaces = null, watermarkText = null } = {}) {
   const placed = layout(project.clips)
   const durationSec = Math.max(0.5, totalDuration(project))
   // Музыка «до конца ролика» растягивается сама, пока её конец не подрезали вручную
@@ -122,22 +140,26 @@ export function projectToProps(project, { url, memes = {}, sfx = {}, musicFallba
   const plan = mapPlan(project)
   // Авто-субтитры озвучки заменяют обычные; в режиме replace старые субтитры тоже убираем (аудио другое)
   if (vo && (vo.autoSubtitles || vo.mode === 'replace')) plan.captions = []
+  const sfx = sfxUrl ? sfxQuery(plan, durationSec) : ''
   return {
     mode: project.mode,
     durationSec,
     plan,
     landscape: !!project.landscape,
-    clips: placed.map((c) => ({ id: c.id, kind: c.kind, start: c.start, dur: c.dur, srcIn: c.srcIn || 0, bg: c.bg ?? 0, src: c.src ? url(c.src) : null })),
+    clips: placed.map((c) => ({ id: c.id, kind: c.kind, start: c.start, dur: c.dur, srcIn: c.srcIn || 0, bg: c.bg ?? 0, src: c.src ? url(c.src) : null, blur: c.src && c.kind === 'main' ? blur(c.src) : null })),
+    cuts: mapCuts(project),
     voiceClips: (project.voice && voiceVol > 0) ? placed.filter((c) => c.kind === 'main' || c.voice !== false).map((c) => ({ start: c.start, dur: c.dur, srcIn: c.base, src: url(project.voice), volume: voiceVol })) : [],
-    voiceover: vo ? { src: url(vo.wav), volume: vo.volume ?? 1 } : null,
+    voiceover: vo ? { src: url(vo.wav), volume: vo.volume ?? 1, dur: vo.durationMs ? vo.durationMs / 1000 : null } : null,
     voiceoverCaptions: (vo && vo.autoSubtitles && Array.isArray(vo.captions)) ? vo.captions : [],
-    music: music?.src ? { src: url(music.src), start: music.start || 0, srcIn: music.srcIn || 0, dur: music.dur, volume: (music.volume ?? 0.35) * musicDuck, loop: !!music.loop } : (musicFallback ? { src: musicFallback, start: 0, srcIn: 0, dur: durationSec, volume: (project.mode === 'cut' ? 0.05 : 0.35) * musicDuck, loop: true } : null),
-    sfx,
+    music: music?.src ? { src: url(music.src), start: music.start || 0, srcIn: music.srcIn || 0, dur: music.dur, volume: (music.volume ?? 0.35) * musicDuck, loop: !!music.loop, srcLen: music.srcLen || null } : null,
+    sfxSrc: sfx ? sfxUrl(sfx) : null,
     memes,
     captionColor: captionColor || project.captionColor || '#FFFFFF',
     emoji: project.emoji || '',
     rollerSrc,
     fontSrc,
+    logoSrc,
+    watermarkText,
     watermark: !!project.limits?.watermark,
     style,
     fontFaces,

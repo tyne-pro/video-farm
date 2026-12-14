@@ -1,4 +1,10 @@
-declare module '*.jsx' {
-  import type { ComponentType } from 'react'
-  export const Farm: ComponentType<Record<string, unknown>>
+/// <reference types="vite/client" />
+import type { DetailedHTMLProps, HTMLAttributes } from 'react'
+
+declare module 'react' {
+  namespace JSX {
+    interface IntrinsicElements {
+      'hyperframes-player': DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement> & Record<string, unknown>
+    }
+  }
 }

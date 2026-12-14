@@ -13,6 +13,7 @@ export interface Plan {
   memes: (Span & { id: string; _i?: number })[]
   zooms: (Span & { scale: number })[]
   sfx: { t: number; kind: string }[]
+  cuts?: number[]
   palette?: string
   title?: string
 }
@@ -25,14 +26,17 @@ export function layout<T extends Clip>(clips: T[]): (T & { start: number })[]
 export function totalDuration(project: { clips: Clip[] }): number
 export function mapTime(placed: Placed[], t: number): { at: number; clip: Placed } | null
 export function mapPlan(project: ProjectLike): Plan
+export function mapCuts(project: ProjectLike): number[]
+export function sfxQuery(plan: Plan, durationSec: number): string
 export function projectToProps(project: ProjectLike, opts: {
-  url: (src: string) => string; memes?: Record<string, { kind: string; src: string }>; sfx?: Record<string, string>
-  musicFallback?: string | null; rollerSrc?: string | null; fontSrc?: string | null; captionColor?: string
-  style?: unknown; fontFaces?: { hook: unknown[] | null; sub: unknown[] | null } | null
-}): Record<string, unknown>
+  url: (src: string) => string; blur?: (src: string) => string | null; memes?: Record<string, { kind: string; src: string }>
+  sfxUrl?: ((query: string) => string) | null; rollerSrc?: string | null; fontSrc?: string | null; logoSrc?: string | null
+  captionColor?: string; style?: unknown; fontFaces?: { hook: unknown[] | null; sub: unknown[] | null } | null; watermarkText?: string | null
+}): FarmProps
 export function splitAt(clips: Clip[], t: number): Clip[]
 export function trimClip(clips: Clip[], id: string, edge: 'in' | 'out', delta: number, opts?: { maxLen?: number }): Clip[]
 export function moveClip(clips: Clip[], id: string, toIndex: number): Clip[]
 export function removeClip(clips: Clip[], id: string): Clip[]
 export function duplicateClip(clips: Clip[], id: string): Clip[]
 export function newId(): string
+export interface FarmProps { durationSec: number; plan: Plan; [key: string]: unknown }

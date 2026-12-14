@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Player, type PlayerRef } from '@remotion/player'
-// Та сама композиція, що збирає фінал на компʼютері: що бачиш у превʼю, те й отримаєш
-import { Farm } from '../../remotion/Farm.jsx'
-import { projectToProps, layout, totalDuration, splitAt, removeClip, duplicateClip, newId } from '../../remotion/project.js'
-import { resolveStyle } from '../../remotion/style.js'
-import { api, ApiError, CABINET, downloadUrl, fontFaces, originalUrl, voiceoverUrl, type Clip, type Face, type Media, type MediaInfo, type Project, type Voiceover } from './api'
+import { projectToProps, layout, totalDuration, splitAt, removeClip, duplicateClip, newId } from '../../engine/project.js'
+import { applyBrand, OUT_FORMATS, resolveOutput, resolveStyle, type OutFormat } from '../../engine/style.js'
+import { api, ApiError, CABINET, downloadUrl, fontFaces, originalUrl, voiceoverUrl, type BrandInfo, type Clip, type Face, type Media, type MediaInfo, type Project, type Voiceover } from './api'
+import { OutputPanel } from './OutputPanel'
+import { Preview, type PreviewRef } from './Preview'
 import { StylePanel } from './StylePanel'
 import { VoicePanel } from './VoicePanel'
 import { captionText, removeCaption, removeHeading, setCaptionText, setHeadingText, setHookText, toggleAccent } from './text'
@@ -20,7 +19,8 @@ export function Editor({ id }: { id: string }) {
   const [project, setProject] = useState<Project | null>(null)
   const [media, setMedia] = useState<Media>({})
   const [memes, setMemes] = useState<Record<string, { kind: string; src: string }>>({})
-  const [sfx, setSfx] = useState<Record<string, string>>({})
+  const [brand, setBrand] = useState<BrandInfo | null>(null)
+  const [format, setFormat] = useState<OutFormat>('9:16')
   const [tier, setTier] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [save, setSave] = useState<'ok' | 'busy' | 'bad'>('ok')
@@ -29,8 +29,8 @@ export function Editor({ id }: { id: string }) {
   const [pick, setPick] = useState<string | null>(null)
   const [ownFont, setOwnFont] = useState(false)
   const [faces, setFaces] = useState<Record<string, Face[]>>({})
-  const [tab, setTab] = useState<'sel' | 'style' | 'voice'>('style')
-  const player = useRef<PlayerRef>(null)
+  const [tab, setTab] = useState<'sel' | 'style' | 'out' | 'voice'>('style')
+  const player = useRef<PreviewRef>(null)
 
   const clips = useEdit((s) => s.clips)
   const music = useEdit((s) => s.music)
@@ -39,6 +39,8 @@ export function Editor({ id }: { id: string }) {
   const plan = useEdit((s) => s.plan)
   const style = useEdit((s) => s.style)
   const voiceover = useEdit((s) => s.voiceover)
+  const output = useEdit((s) => s.output)
+  const emoji = useEdit((s) => s.emoji)
   const set = useEdit((s) => s.set)
   const select = useEdit((s) => s.select)
   const now = usePlay((s) => s.t)
@@ -49,13 +51,14 @@ export function Editor({ id }: { id: string }) {
     let alive = true
     api.get(id).then((d) => {
       if (!alive) return
-      setProject(d.project); setTier(d.tier); setSfx(d.sfx); setOwnFont(!!d.ownFont)
+      setProject(d.project); setTier(d.tier); setBrand(d.brand); setOwnFont(!!d.ownFont)
       // Голос за кадром: его файл не в «Мої файли», добавляем адрес вручную для превью
       const withVoice: Media = d.project.voiceover?.wav
         ? { ...d.media, 'voiceover.wav': { preview: voiceoverUrl(id), full: voiceoverUrl(id), strip: null, peaks: null, kind: 'video', len: null, inBin: false } as MediaInfo }
         : d.media
       setMedia(withVoice)
-      useEdit.setState({ clips: d.project.clips, music: d.project.music, title: d.project.title, plan: d.project.plan, style: d.project.style || null, voiceover: d.project.voiceover || null, selected: null })
+      useEdit.setState({ clips: d.project.clips, music: d.project.music, title: d.project.title, plan: d.project.plan, style: d.project.style || null, voiceover: d.project.voiceover || null, output: d.project.output || null, emoji: d.project.emoji || '', selected: null })
+      setFormat(resolveOutput(d.project.output, d.tier).formats[0])
       history().clear()
       document.title = `${d.project.title} · tyne.pro`
     }).catch((e) => setError(e instanceof ApiError && e.status === 404 ? t('notFound') : t('noApp')))
@@ -67,7 +70,7 @@ export function Editor({ id }: { id: string }) {
   const lastSaved = useRef<string>('')
   useEffect(() => {
     if (!project) return
-    const body = JSON.stringify({ clips, music, title, plan: plan && { captions: plan.captions, headings: plan.headings, hook: plan.hook, memes: plan.memes }, style, voiceover })
+    const body = JSON.stringify({ clips, music, title, plan: plan && { captions: plan.captions, headings: plan.headings, hook: plan.hook, memes: plan.memes }, style, voiceover, output, emoji })
     if (!lastSaved.current) { lastSaved.current = body; return }
     if (body === lastSaved.current) return
     setSave('busy')
@@ -75,41 +78,38 @@ export function Editor({ id }: { id: string }) {
       api.save(id, JSON.parse(body)).then(() => { lastSaved.current = body; setSave('ok') }).catch(() => setSave('bad'))
     }, 600)
     return () => clearTimeout(timer)
-  }, [clips, music, title, plan, style, voiceover, project, id])
+  }, [clips, music, title, plan, style, voiceover, output, emoji, project, id])
 
   const total = useMemo(() => totalDuration({ clips }), [clips])
-  const edit = useMemo(() => (project && plan ? { ...project, clips, music, title, plan, voiceover } : null), [project, clips, music, title, plan, voiceover])
+  const edit = useMemo(() => (project && plan ? { ...project, clips, music, title, plan, voiceover, emoji } : null), [project, clips, music, title, plan, voiceover, emoji])
   // Стиль за поточним тарифом; шрифти — з цього компʼютера (програма бере їх із Google Fonts один раз)
-  const resolved = useMemo(() => resolveStyle(style, tier), [style, tier])
+  const resolved = useMemo(() => applyBrand(resolveStyle(style, tier), brand), [style, tier, brand])
   useEffect(() => {
     for (const fid of [resolved.hookFont, resolved.subFont]) {
       if (fid && !faces[fid]) fontFaces(fid).then((f) => setFaces((m) => ({ ...m, [fid]: f }))).catch(() => {})
     }
   }, [resolved.hookFont, resolved.subFont, faces])
   const props = useMemo(() => edit && projectToProps(edit, {
-    url: (src: string) => media[src]?.preview || '', memes, sfx, style: resolved,
+    url: (src: string) => media[src]?.preview || '', blur: (src: string) => media[src]?.blur || null, memes, style: resolved,
+    sfxUrl: (q: string) => `${location.origin}/sfx.wav?${q}`, logoSrc: resolved.brand ? brand?.logoSrc || null : null, watermarkText: t('watermark'),
     fontFaces: { hook: resolved.hookFont ? faces[resolved.hookFont] || null : null, sub: resolved.subFont ? faces[resolved.subFont] || null : null },
-  }), [edit, media, memes, sfx, resolved, faces])
-  const frames = Math.max(1, Math.round(total * FPS))
+  }), [edit, media, memes, resolved, faces, brand])
 
   // Плеєр ↔ шкала
-  useEffect(() => {
-    const p = player.current
-    if (!p) return
-    const onFrame = (e: { detail: { frame: number } }) => usePlay.getState().set({ t: e.detail.frame / FPS })
-    const onPlay = () => usePlay.getState().set({ playing: true })
-    const onPause = () => usePlay.getState().set({ playing: false })
-    p.addEventListener('frameupdate', onFrame)
-    p.addEventListener('play', onPlay)
-    p.addEventListener('pause', onPause)
-    return () => { p.removeEventListener('frameupdate', onFrame); p.removeEventListener('play', onPlay); p.removeEventListener('pause', onPause) }
-  }, [props != null])
   const seek = useCallback((sec: number) => {
     const s = Math.max(0, Math.min(total - 1 / FPS, sec))
-    player.current?.seekTo(Math.round(s * FPS))
+    player.current?.seek(s)
     usePlay.getState().set({ t: s })
   }, [total])
   const toggle = () => player.current?.toggle()
+
+  // Вибрали анімацію чи перехід — показуємо місце, де її видно
+  const tryIt = (what: 'cap' | 'hook' | 'cut' | 'end') => {
+    const cut = layout(clips)[1]?.start
+    const cap = props?.plan.captions.find((c) => c.words.length > 2) || props?.plan.captions[0]
+    const at = what === 'hook' ? 0.7 : what === 'end' ? total - 1 : what === 'cut' ? (cut ? cut : props?.plan.cuts?.find((x) => x > 2) ?? null) : cap ? cap.start + Math.min(0.6, (cap.end - cap.start) / 2) : null
+    if (at != null && !usePlay.getState().playing) seek(at)
+  }
 
   useEffect(() => { if (selected) setTab('sel') }, [selected])
 
@@ -186,7 +186,7 @@ export function Editor({ id }: { id: string }) {
   // Фінальна збірка 1080p на компʼютері
   const startRender = async () => {
     // Сначала сохраняем всё, что сейчас в редакторе (монтаж, тексты, стиль), и только потом собираем
-    const body = { clips, music, title, plan: plan && { captions: plan.captions, headings: plan.headings, hook: plan.hook, memes: plan.memes }, style, voiceover }
+    const body = { clips, music, title, plan: plan && { captions: plan.captions, headings: plan.headings, hook: plan.hook, memes: plan.memes }, style, voiceover, output, emoji }
     await api.save(id, body).then(() => { lastSaved.current = JSON.stringify(body); setSave('ok') }).catch(() => {})
     try {
       const job = await api.render(id)
@@ -204,8 +204,8 @@ export function Editor({ id }: { id: string }) {
         if (j.state === 'done') {
           setRender(null)
           const name = j.result || ''
-          setProject((p) => (p ? { ...p, outputs: [...p.outputs, { file: name, at: Date.now() }] } : p))
-          toast(t('finalDone'), { ms: 12000, action: { label: t('download'), run: () => { location.href = downloadUrl(name) } } })
+          setProject((p) => (p ? { ...p, outputs: [...p.outputs, ...(j.results?.length ? j.results : [{ file: name }]).map((r) => ({ file: r.file, at: Date.now() }))] } : p))
+          toast((j.results?.length || 0) > 1 ? t('finalDoneN', { n: j.results!.length }) : t('finalDone'), { ms: 12000, action: { label: t('download'), run: () => { location.href = downloadUrl(name) } } })
         } else if (j.state === 'error') { setRender(null); toast(j.error || t('failed'), { err: true }) }
         else setRender({ job: render.job, progress: j.progress })
       } catch { /* програма зайнята — наступна спроба */ }
@@ -254,23 +254,11 @@ export function Editor({ id }: { id: string }) {
         </aside>
 
         <section className="stage" aria-label={t('preview')}>
-          <div className="tags"><span className="tag">{t('preview')}</span><span className="tag">{t('fromPc')}</span></div>
-          <div className="player">
-            <Player
-              ref={player}
-              component={Farm as never}
-              inputProps={props}
-              durationInFrames={frames}
-              compositionWidth={1080}
-              compositionHeight={1920}
-              fps={FPS}
-              style={{ width: '100%', height: '100%' }}
-              clickToPlay
-              doubleClickToFullscreen
-              spaceKeyToPlayOrPause={false}
-              acknowledgeRemotionLicense
-            />
+          <div className="tags">
+            {OUT_FORMATS.map((f) => <button key={f} className={`tag${format === f ? ' on' : ''}`} aria-pressed={format === f} onClick={() => setFormat(f)}>{f}</button>)}
+            <span className="tag note-tag">{t('previewNote')}</span>
           </div>
+          <Preview ref={player} props={props} format={format} />
           <div className="ctl">
             <span>{fmt(now, true)} / {fmt(total, true)}</span>
             <button className="play" onClick={toggle} aria-label={playing ? t('pause') : t('play')}>{playing ? '❚❚' : '▶'}</button>
@@ -281,10 +269,11 @@ export function Editor({ id }: { id: string }) {
         <aside className="panel r insp">
           <div className="tabs" role="tablist">
             <button role="tab" aria-selected={tab === 'style'} className={`chip${tab === 'style' ? ' on' : ''}`} onClick={() => setTab('style')}>{t('tabStyle')}</button>
+            <button role="tab" aria-selected={tab === 'out'} className={`chip${tab === 'out' ? ' on' : ''}`} onClick={() => setTab('out')}>{t('tabOut')}</button>
             <button role="tab" aria-selected={tab === 'voice'} className={`chip${tab === 'voice' ? ' on' : ''}`} onClick={() => setTab('voice')}>{t('voTab')}</button>
             <button role="tab" aria-selected={tab === 'sel'} className={`chip${tab === 'sel' ? ' on' : ''}`} onClick={() => setTab('sel')}>{t('tabSel')}</button>
           </div>
-          {tab === 'voice' ? <VoicePanel tier={tier} projectId={id} hasSubs={(plan?.captions?.length || 0) > 0} onGenerated={onVoiceGenerated} /> : tab === 'style' ? <StylePanel tier={tier} hasOwnFont={ownFont} /> : selected === 'hook' && plan ? (
+          {tab === 'out' ? <OutputPanel tier={tier} brand={brand} onBrand={setBrand} onFormat={setFormat} /> : tab === 'voice' ? <VoicePanel tier={tier} projectId={id} hasSubs={(plan?.captions?.length || 0) > 0} onGenerated={onVoiceGenerated} /> : tab === 'style' ? <StylePanel tier={tier} hasOwnFont={ownFont} auto={project?.autoStyle} onTry={tryIt} /> : selected === 'hook' && plan ? (
             <>
               <h3>{t('hookT')}</h3>
               <label htmlFor="hook">{t('text')}</label>

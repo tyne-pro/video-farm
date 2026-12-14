@@ -34,7 +34,6 @@ fn portal() -> String {
     std::env::var("FARM_PORTAL").unwrap_or_else(|_| PORTAL_DEFAULT.to_string())
 }
 const PORT: u16 = 4747;
-const MODEL: &str = "medium";
 const LOG_LINES: usize = 400;
 
 #[derive(Default)]
@@ -175,6 +174,8 @@ fn node_command(app: &AppHandle, script: &Path, args: &[&str]) -> Command {
         .env("FFMPEG_PATH", bin.join(exe("ffmpeg")))
         .env("FFPROBE_PATH", bin.join(exe("ffprobe")))
         .env("NODE_PATH", generator_dir(app).join("node_modules"))
+        // Speech recognition program built for this system; the generator copies it to its cache
+        .env("FARM_WHISPER", app.path().resource_dir().unwrap_or_default().join("whisper"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -212,7 +213,8 @@ fn pipe<R: Read + Send + 'static>(farm: Farm, app: AppHandle, reader: R) {
     });
 }
 
-/// One-time download of the speech model and the render browser, then the generator itself
+/// Starts the generator. It checks the system by itself and downloads what is missing (render browser,
+/// speech model, voiceover); the window reads the progress from /api/setup
 fn start(app: AppHandle, farm: Farm) {
     {
         let mut s = farm.0.lock().unwrap();
@@ -227,32 +229,12 @@ fn start(app: AppHandle, farm: Farm) {
         // Folders the user puts own files into (stickers, music, fonts) and the finished clips
         for dir in ["Готово", "stickers", "music", "fonts"] { let _ = fs::create_dir_all(data.join(dir)); }
         let gen = generator_dir(&app);
-        let marker = data.join(".cache").join(format!(".prepared-{MODEL}"));
 
         if port_open() {
             push(&farm, &app, "Генератор уже працює".into());
             set_phase(&farm, &app, "running");
             farm.0.lock().unwrap().starting = false;
             return;
-        }
-
-        if !marker.exists() {
-            set_phase(&farm, &app, "preparing");
-            push(&farm, &app, "Перший запуск: готуємо програму (один раз, ~1.7 ГБ, 5–15 хвилин)".into());
-            match node_command(&app, &gen.join("scripts").join("prepare.mjs"), &[MODEL]).spawn() {
-                Ok(mut child) => {
-                    if let Some(out) = child.stdout.take() { pipe(farm.clone(), app.clone(), out); }
-                    if let Some(err) = child.stderr.take() { pipe_to_file(err); }
-                    let ok = child.wait().map(|s| s.success()).unwrap_or(false);
-                    if ok {
-                        let _ = fs::create_dir_all(marker.parent().unwrap());
-                        let _ = fs::write(&marker, "ok");
-                    } else {
-                        push(&farm, &app, "Підготовку не завершено: решту програма докачає під час першого ролика".into());
-                    }
-                }
-                Err(_) => push(&farm, &app, "Не вдалося почати підготовку. Натисніть «Перезапустити»".into()),
-            }
         }
 
         set_phase(&farm, &app, "starting");
@@ -309,6 +291,20 @@ fn watch(app: AppHandle, farm: Farm) {
 fn stop(farm: &Farm) {
     let child = { let mut s = farm.0.lock().unwrap(); s.manual_stop = true; s.child.take() };
     if let Some(mut child) = child {
+        // The render browser and ffmpeg are children of the generator: close the whole tree, not only Node.js
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let _ = Command::new("taskkill").args(["/PID", &child.id().to_string(), "/T", "/F"]).creation_flags(0x0800_0000).output();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = Command::new("/bin/kill").args(["-TERM", &child.id().to_string()]).output();
+            for _ in 0..20 {
+                if matches!(child.try_wait(), Ok(Some(_))) { return; }
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
         let _ = child.kill();
         let _ = child.wait();
     }

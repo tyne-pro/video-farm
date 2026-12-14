@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
-import { layout, mapPlan, moveClip, trimClip, MIN_CLIP } from '../../remotion/project.js'
+import { layout, mapPlan, moveClip, trimClip, MIN_CLIP } from '../../engine/project.js'
 import type { Clip, Media, Music, Plan, Project } from './api'
 import { setCaptionEdge, shiftCaption, shiftHeading } from './text'
 import { fmt, t } from './i18n'

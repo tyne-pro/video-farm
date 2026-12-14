@@ -1,14 +1,14 @@
-# Builds the farm app for macOS (Apple Silicon) and Windows (x64) and checks the Windows installer on the
-# runner: silent install, the app starts and prepares the generator, the self-test makes a short clip and a
+# Builds the farm app for macOS (Apple Silicon) and Windows (x64) and checks both on the runner: install, the
+# system check downloads what is missing, a broken part is repaired, the self-test renders real clips and a
 # voiceover. The release is created as a DRAFT during the build; a separate `publish` job makes it public only
-# after every build and the Windows check passed — so a broken build never goes public.
+# after every build and both checks passed — so a broken build never goes public.
 # A release is made once per app version.
 name: Build the app
 
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'lib/**', 'remotion/**', 'scripts/**', 'studio/**', 'server.mjs', 'package.json', 'package-lock.json', 'ui/**', '.github/workflows/build.yml']
+    paths: ['app/**', 'lib/**', 'engine/**', 'guides/**', 'scripts/**', 'studio/**', 'server.mjs', 'package.json', 'package-lock.json', 'ui/**', '.github/workflows/build.yml']
   workflow_dispatch:
 
 permissions:
@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -67,61 +67,30 @@ jobs:
           tagName: v__VERSION__
           releaseName: 'Ферма роликів __VERSION__'
           releaseBody: 'Installers of the tyne.pro video farm. Install guide and the VirusTotal check: https://cp.tyne.pro/tools/farm'
-          # Draft during the build; the publish job makes it public only after the Windows check passes
+          # Draft during the build; the publish job makes it public only after the checks pass
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
 
-      # Windows: install the fresh installer silently, start the app, wait for the generator, run the self-test
+      # Both checks run the fresh build: the system check downloads everything, then the self-test makes real clips
       - name: Check the Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          $setup = Get-ChildItem app/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe | Select-Object -First 1
-          Write-Host "Installer: $($setup.Name) $([math]::Round($setup.Length / 1MB)) MB"
-          New-Item -ItemType Directory -Force check | Out-Null
-          (Get-FileHash $setup.FullName -Algorithm SHA256).Hash | Out-File check/sha256.txt -Encoding ascii
-          Start-Process $setup.FullName -ArgumentList '/S' -Wait
-          $dir = Join-Path $env:LOCALAPPDATA 'TyneFarm'
-          Get-ChildItem $dir | Format-Table Name, Length | Out-String | Write-Host
-          $exe = Get-ChildItem $dir -Filter '*.exe' | Where-Object { $_.Name -notmatch 'uninstall|node|ffmpeg|ffprobe' } | Select-Object -First 1
-          Start-Process $exe.FullName
-          $ok = $false
-          for ($i = 0; $i -lt 180; $i++) {
-            try { $h = Invoke-RestMethod http://127.0.0.1:4747/api/health -TimeoutSec 3; if ($h.ok) { $ok = $true; break } } catch {}
-            Start-Sleep -Seconds 5
-          }
-          $data = Join-Path $env:USERPROFILE 'TyneFarm'
-          if ($ok) {
-            Invoke-RestMethod http://127.0.0.1:4747/api/health | ConvertTo-Json | Out-File check/health.json
-            Invoke-RestMethod 'http://127.0.0.1:4747/api/system?lang=en' | ConvertTo-Json -Depth 6 | Out-File check/system.json
-            Invoke-WebRequest 'http://127.0.0.1:4747/studio/' -UseBasicParsing | Select-Object StatusCode | ConvertTo-Json | Out-File check/studio.json
-          }
-          $env:FARM_DATA = $data
-          $env:FFMPEG_PATH = Join-Path $dir 'ffmpeg.exe'
-          $env:FFPROBE_PATH = Join-Path $dir 'ffprobe.exe'
-          Push-Location $data
-          & (Join-Path $dir 'node.exe') (Join-Path $dir 'generator/scripts/selftest.mjs')
-          $test = $LASTEXITCODE
-          Pop-Location
-          Copy-Item (Join-Path $data 'selftest.json') check/ -ErrorAction SilentlyContinue
-          Copy-Item (Join-Path $data '.cache/errors.log') check/ -ErrorAction SilentlyContinue
-          try { Invoke-WebRequest 'http://127.0.0.1:4747/api/report?lang=en' -UseBasicParsing | Select-Object -ExpandProperty Content | Out-File check/report.txt } catch {}
-          Get-Process -Name 'tyne-farm', 'TyneFarm', 'node' -ErrorAction SilentlyContinue | Stop-Process -Force
-          if (-not $ok) { Write-Host 'The generator did not start'; exit 1 }
-          if ($test -ne 0) { Write-Host 'The self-test failed'; exit 1 }
-          Write-Host 'Windows check passed'
+        run: app/scripts/check-windows.ps1
+      - name: Check the Mac app
+        if: runner.os == 'macOS'
+        run: bash app/scripts/check-mac.sh
 
-      - name: Windows check results
-        if: always() && runner.os == 'Windows'
+      - name: Check results
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: windows-check
+          name: check-${{ runner.os }}
           path: check/
           if-no-files-found: ignore
 
-  # Make the draft release public only after every build leg and the Windows check passed.
-  # If the Windows self-test (incl. voiceover) fails, the build job fails, this job is skipped,
+  # Make the draft release public only after every build leg and check passed.
+  # If a self-test (incl. voiceover) fails, the build job fails, this job is skipped,
   # and the release stays a draft — a broken build never reaches testers.
   publish:
     needs: build

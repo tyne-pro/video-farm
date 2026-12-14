@@ -11,10 +11,14 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { runPipeline, renderProject, ROOT, DATA, CACHE, Cancelled } from './lib/pipeline.mjs'
-import { totalDuration } from './remotion/project.js'
-import { FONT } from './remotion/style.js'
+import { totalDuration, parseSfx } from './engine/project.js'
+import { FONT, resolveOutput } from './engine/style.js'
+import { createSetup } from './lib/setup.mjs'
+import { engineScript } from './lib/render.mjs'
+import { mixSfx } from './lib/sfx.mjs'
+import { ensureSfx, ffmpeg } from './lib/media.mjs'
 import { fontFaces } from './lib/gfonts.mjs'
-import { readSettings, writeSettings, outDir, addEvent, listEvents, diskUsage, clearCache, supportReport, techLog, systemChecks, humanSize, freeSpace, NEED_BYTES } from './lib/desk.mjs'
+import { readSettings, writeSettings, readBrand, outDir, addEvent, listEvents, diskUsage, clearCache, supportReport, techLog, systemChecks, humanSize, freeSpace, NEED_BYTES } from './lib/desk.mjs'
 import { loadProject, storeProject, findOutput, listProjects, trashItem, restoreItem, purgeTrash, reveal, applyEditorChanges, ensureProxies, mediaInfo, projectDir, projectPaths } from './lib/projects.mjs'
 import { generateVoiceover, synthesize, VOICES, DEMO_VOICE, voiceById, voiceDownloaded, customVoices, ttsReady } from './lib/tts.mjs'
 import { applyEdits } from './lib/plan.mjs'
@@ -46,6 +50,8 @@ cleanWork()
 purgeTrash(DATA)
 setInterval(() => { cleanWork(); purgeTrash(DATA) }, 60 * 60 * 1000).unref()
 const STUDIO = path.join(ROOT, 'studio', 'dist')
+const SFX_DIR = path.join(CACHE, 'sfx')
+const setup = createSetup({ DATA, CACHE, ROOT })
 
 // Окно программы (tauri://localhost) тоже ходит сюда за очередью, событиями и местом на диске
 const ALLOWED_ORIGINS = new Set([PORTAL, 'https://cp.tyne.pro', 'http://localhost:3000', 'http://localhost:3313', `http://${HOST}:${PORT}`, `http://localhost:${PORT}`, 'tauri://localhost', 'http://tauri.localhost'])
@@ -76,7 +82,9 @@ function publicJob(j) {
     id: j.id, state: j.state, step: j.step, progress: j.progress, error: j.error, code: j.code || null,
     title: j.options?.title, mode: j.options?.mode, createdAt: j.createdAt, credits: j.credits || [],
     tier: j.run?.tier || null, left: j.run?.left ?? null,
-    log: j.logs.slice(-40), result: j.result ? path.basename(j.result) : null, draft: !!j.isDraft,
+    log: j.logs.slice(-40), result: j.result ? path.basename(j.result) : null,
+    // Все файлы этой сборки: форматы, прозрачные накладки, GIF
+    results: (j.results || []).map(({ file, kind, format }) => ({ file, kind, format })), draft: !!j.isDraft,
     hasPlan: !!j.projectId || fs.existsSync(path.join(j.dir, 'plan.json')),
     projectId: j.projectId || null,
     uploaded: (j.files.video ? 1 : 0) + j.files.items.length,
@@ -114,8 +122,11 @@ async function pump() {
   job.startedAt = Date.now()
   job.progress = 0
   try {
-    if (job.rerender) { job.say('rerender'); await renderProject(job, job.rerender, { assetUrl, draft: job.rerenderDraft }) }
-    else await runPipeline(job, { assetUrl })
+    // Программа ещё докачивает нужное после установки: ролик ждёт своей очереди, а не падает
+    if (setup.running) { job.say('firstRun'); await setup.wait() }
+    if (job.cancelled) throw new Cancelled('cancelled')
+    if (job.rerender) { job.say('rerender'); await renderProject(job, job.rerender, { draft: job.rerenderDraft }) }
+    else await runPipeline(job)
     job.state = 'done'
     job.progress = 1
     if (!job.isDraft) addEvent(DATA, { kind: 'clip', key: 'evDone', vars: { title: job.options?.title || '' }, projectId: job.projectId || null, file: job.result ? path.basename(job.result) : null })
@@ -193,6 +204,19 @@ function sendFile(req, res, file, { download, cache } = {}) {
   }
 }
 
+/** Буфер с поддержкой Range: без неё звук в плеере не перематывается */
+function sendBuffer(req, res, buf, type) {
+  const m = req.headers.range?.match(/bytes=(\d+)-(\d*)/)
+  const start = m ? Number(m[1]) : 0, end = m && m[2] ? Math.min(Number(m[2]), buf.length - 1) : buf.length - 1
+  res.writeHead(m ? 206 : 200, { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': Math.max(0, end - start + 1), ...(m ? { 'Content-Range': `bytes ${start}-${end}/${buf.length}` } : {}) })
+  res.end(buf.subarray(start, end + 1))
+}
+let lastSfx = { key: null, buf: null }
+function sfxTrack(key, events, durationSec) {
+  if (lastSfx.key !== key) lastSfx = { key, buf: mixSfx(SFX_DIR, events, durationSec) }
+  return lastSfx.buf
+}
+
 function queueProjectRender(job, project, draft) {
   fs.writeFileSync(path.join(projectDir(DATA, project.id), 'project.json'), JSON.stringify(project, null, 1))
   job.rerenderDraft = draft
@@ -252,7 +276,7 @@ async function projectsApi(req, res, url, parts) {
     await ensureProxies(DATA, project).catch((e) => console.error(e))
     const me = await currentMe()
     const ownFont = fs.existsSync(path.join(DATA, 'fonts')) && fs.readdirSync(path.join(DATA, 'fonts')).some((n) => /\.(ttf|otf|woff2?)$/i.test(n))
-    return json(res, 200, { project, ownFont, media: mediaInfo(DATA, project, assetUrl), tier: me?.tier || null, sfx: Object.fromEntries(['click', 'type', 'pop', 'whoosh'].map((k) => [k, assetUrl(path.join(DATA, '.cache', 'sfx', `${k}.wav`))])) })
+    return json(res, 200, { project, ownFont, media: mediaInfo(DATA, project, assetUrl), tier: me?.tier || null, brand: brandInfo() })
   }
   // Автосохранение монтажа
   if (req.method === 'PUT' && parts.length === 3) {
@@ -299,7 +323,37 @@ async function projectsApi(req, res, url, parts) {
 // --- Окно программы: очередь, место, события, отчёт, настройки -----------------------------
 const LANG = (url) => (LANGS.has(url.searchParams.get('lang')) ? url.searchParams.get('lang') : 'uk')
 let systemCache = null
-let repairing = null
+
+/** Бренд-набор для студии: настройки и адрес логотипа */
+function brandInfo() {
+  const { logoFile, ...b } = readBrand(DATA)
+  return { ...b, logoSrc: logoFile ? `${assetUrl(logoFile)}?v=${Math.round(fs.statSync(logoFile).mtimeMs)}` : null }
+}
+
+/** Бренд-набор (Pro): цвета, шрифты, логотип */
+async function brandApi(req, res, parts) {
+  if (req.method === 'GET') return json(res, 200, brandInfo())
+  const me = await currentMe()
+  if (me?.tier !== 'pro') return json(res, 402, { error: 'locked' })
+  const cur = readSettings(DATA).brand || {}
+  if (req.method === 'PUT' && parts[2] === 'logo') {
+    const raw = path.join(WORK, `logo-${crypto.randomBytes(4).toString('hex')}`)
+    await new Promise((resolve, reject) => { const ws = fs.createWriteStream(raw); let n = 0; req.on('data', (c) => { n += c.length; if (n > 10_000_000) req.destroy(new Error('too big')) }); req.pipe(ws); ws.on('finish', resolve); ws.on('error', reject); req.on('error', reject) })
+    fs.mkdirSync(path.join(DATA, 'assets'), { recursive: true })
+    const out = path.join(DATA, 'assets', 'brand-logo.png')
+    // Любую картинку приводим к PNG до 600 px с прозрачностью
+    try { await ffmpeg(['-i', raw, '-frames:v', '1', '-vf', "scale='min(600,iw)':-2:flags=lanczos,format=rgba", `${out}.tmp.png`]); fs.renameSync(`${out}.tmp.png`, out) } catch { return json(res, 400, { error: 'image' }) } finally { fs.rmSync(raw, { force: true }) }
+    writeSettings(DATA, { brand: { ...cur, logo: 'brand-logo.png' } })
+    return json(res, 200, brandInfo())
+  }
+  if (req.method === 'PUT') {
+    const b = await readJson(req)
+    const hex = (x) => (/^#[0-9a-f]{6}$/i.test(x || '') ? x : null)
+    writeSettings(DATA, { brand: { ...cur, accent: hex(b.accent), text: hex(b.text), hookFont: FONT[b.hookFont] ? b.hookFont : null, subFont: FONT[b.subFont] ? b.subFont : null, ...(b.logo === null ? { logo: null } : {}) } })
+    return json(res, 200, brandInfo())
+  }
+  return json(res, 404, { error: 'not found' })
+}
 
 // --- Озвучка (TTS): голоса, превью, генерация ---------------------------------
 
@@ -414,12 +468,14 @@ async function deskApi(req, res, url, parts) {
     if (!systemCache || Date.now() - systemCache.at > 15_000 || url.searchParams.get('fresh')) {
       const me = await currentMe()
       const usage = diskUsage(DATA)
-      systemCache = { at: Date.now(), usage, checks: systemChecks(DATA, { connected: !!me, online: me !== null || !savedKey() }), me }
+      systemCache = { at: Date.now(), usage, me }
     }
-    const { usage, checks, me } = systemCache
+    const { usage, me } = systemCache
+    const state = await setup.status({ fresh: !!url.searchParams.get('fresh') })
+    const checks = systemChecks(DATA, { connected: !!me, online: me !== null || !savedKey(), setup: state })
     return json(res, 200, {
       disk: { ...usage, human: Object.fromEntries(Object.entries({ free: usage.free, total: usage.total, cleanable: usage.cleanable, ...usage.parts }).map(([k, v]) => [k, humanSize(v, lang)])) },
-      checks, repairing: !!repairing, me, settings: { ...readSettings(DATA), outDir: outDir(DATA), defaultOutDir: path.join(DATA, 'Готово') },
+      checks, repairing: state.running, setup: state, me, settings: { ...readSettings(DATA), outDir: outDir(DATA), defaultOutDir: path.join(DATA, 'Готово') },
     })
   }
   if (parts[1] === 'events' && req.method === 'GET') {
@@ -434,7 +490,7 @@ async function deskApi(req, res, url, parts) {
   }
   if (parts[1] === 'report' && req.method === 'GET') {
     const me = await currentMe()
-    const checks = systemChecks(DATA, { connected: !!me, online: me !== null || !savedKey() })
+    const checks = systemChecks(DATA, { connected: !!me, online: me !== null || !savedKey(), setup: await setup.status({ fresh: true }) })
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
     return res.end(supportReport(DATA, { lang, version: VERSION, tier: me?.tier, checks }))
   }
@@ -457,19 +513,13 @@ async function deskApi(req, res, url, parts) {
     }
     return json(res, 200, { ...readSettings(DATA), outDir: outDir(DATA), defaultOutDir: path.join(DATA, 'Готово') })
   }
-  // «Починить»: заново подготовить модель речи и движок сборки (то же, что при первом запуске)
+  // «Перевірка системи»: прогресс подготовки; «Полагодити» перепроверяет всё и перекачивает только сломанное
+  if (parts[1] === 'setup' && req.method === 'GET') return json(res, 200, await setup.status({ fresh: !!url.searchParams.get('fresh') }))
   if (parts[1] === 'repair' && req.method === 'POST') {
-    if (!repairing) {
-      repairing = spawn(process.execPath, [path.join(ROOT, 'scripts', 'prepare.mjs'), 'medium'], { cwd: DATA, env: process.env, stdio: ['ignore', 'ignore', 'pipe'] })
-      repairing.stderr.on('data', (d) => process.stderr.write(d))
-      repairing.on('close', (code) => {
-        if (code === 0) { try { fs.writeFileSync(path.join(DATA, '.cache', '.prepared-medium'), 'ok') } catch { /* нет папки */ } }
-        addEvent(DATA, { kind: code === 0 ? 'system' : 'error', key: code === 0 ? 'evRepairOk' : 'evRepairFail' })
-        repairing = null
-        systemCache = null
-      })
-    }
-    return json(res, 200, { repairing: true })
+    const busy = [...jobs.values()].some((j) => j.state === 'running')
+    if (busy && !setup.running) return json(res, 409, { error: 'busy' })
+    setup.start({ repair: true, only: setup.parts.includes(url.searchParams.get('part')) ? url.searchParams.get('part') : null }).then(() => { systemCache = null })
+    return json(res, 200, { repairing: true, setup: await setup.status() })
   }
   return json(res, 404, { error: 'not found' })
 }
@@ -517,8 +567,17 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (parts[0] === 'tts') return ttsApi(req, res, url, parts)
+    // Превью в студии — та же страница ролика, что и при сборке: движок и дорожка звуков отдаются отсюда
+    if (req.method === 'GET' && url.pathname === '/engine.js') return sendFile(req, res, engineScript(), { cache: 'no-cache' })
+    if (req.method === 'GET' && url.pathname === '/sfx.wav') {
+      const { events, durationSec } = parseSfx(url.searchParams)
+      if (!durationSec) return json(res, 400, { error: 'bad' })
+      await ensureSfx(SFX_DIR)
+      return sendBuffer(req, res, sfxTrack(url.search, events, durationSec), 'audio/wav')
+    }
+    if (parts[0] === 'api' && parts[1] === 'brand') return brandApi(req, res, parts)
     if (parts[0] === 'api' && parts[1] === 'projects') return projectsApi(req, res, url, parts)
-    if (parts[0] === 'api' && ['queue', 'system', 'events', 'cache', 'report', 'techlog', 'settings', 'repair'].includes(parts[1])) return deskApi(req, res, url, parts)
+    if (parts[0] === 'api' && ['queue', 'system', 'events', 'cache', 'report', 'techlog', 'settings', 'setup', 'repair'].includes(parts[1])) return deskApi(req, res, url, parts)
 
     // Шрифт стиля для превью: файлы скачиваются с Google Fonts один раз и дальше лежат на компьютере
     if (req.method === 'GET' && parts[0] === 'api' && parts[1] === 'fonts' && FONT[parts[2]]) {
@@ -576,6 +635,9 @@ const server = http.createServer(async (req, res) => {
         memeMood: ['smart', 'mix', 'absurd'].includes(body.memeMood) ? body.memeMood : 'mix',
         zooms: body.zooms !== false,
         draft: body.draft === true,
+        // Стиль, движение и накладки; что из этого открыто на тарифе, решает сборка
+        style: body.style && typeof body.style === 'object' ? body.style : null,
+        output: resolveOutput(body.output, 'pro'),
       }
       job.state = 'queued'
       job.say('files', { n: (job.files.video ? 1 : 0) + job.files.items.length })
@@ -613,7 +675,8 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && parts[3] === 'result') {
       if (!job.result) return json(res, 404, { error: 'not ready' })
-      return sendFile(req, res, job.result, { download: url.searchParams.get('inline') !== '1' })
+      const one = job.results?.find((r) => r.file === url.searchParams.get('file'))
+      return sendFile(req, res, one ? one.path : job.result, { download: url.searchParams.get('inline') !== '1' })
     }
 
     if (req.method === 'GET' && parts[3] === 'plan') {
@@ -643,9 +706,17 @@ const server = http.createServer(async (req, res) => {
   }
 })
 
+// Программа закрывается или обновляется: останавливаем рендер, чтобы его браузер и ffmpeg не остались в памяти
+process.on('SIGTERM', () => {
+  for (const job of jobs.values()) if (job.state === 'running') job.cancelRender?.()
+  setTimeout(() => process.exit(0), 1200)
+})
+
 server.listen(PORT, HOST, () => {
   note(t('uk', 'started'))
   addEvent(DATA, { kind: 'system', key: 'evStarted' })
+  // После установки и каждого обновления докачиваем недостающее и собираем тестовый ролик
+  if (!process.env.FARM_NO_SETUP) setup.start().then(() => { systemCache = null })
   if (process.argv.includes('--open')) {
     const url = `${PORTAL}/tools/farm`
     const cmd = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]]

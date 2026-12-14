@@ -64,7 +64,7 @@ export function useTheme() {
   return { light, toggle }
 }
 
-export function Header({ left, right }: { left?: ReactNode; right?: ReactNode }) {
+export function Header({ left, right, warn }: { left?: ReactNode; right?: ReactNode; warn?: boolean }) {
   const { light, toggle } = useTheme()
   const [, force] = useState(0)
   return (
@@ -73,7 +73,13 @@ export function Header({ left, right }: { left?: ReactNode; right?: ReactNode })
         <i aria-hidden="true" />
         <span><b>tyne<span className="a">.pro</span></b><small>{t('brand')}</small></span>
       </a>
-      {left}
+      {left || (
+        <nav className="nav" aria-label={t('brand')}>
+          {([['#/', t('myClips')], ['#/guides', t('navGuides')], ['#/system', t('navSystem')]] as const).map(([href, label]) => (
+            <a key={href} href={href} aria-current={(location.hash || '#/') === href || (href !== '#/' && location.hash.startsWith(href)) ? 'page' : undefined}>{label}{href === '#/system' && warn && <span className="warn" />}</a>
+          ))}
+        </nav>
+      )}
       <span className="spacer" />
       {right}
       <a className="btn" href={`${CABINET}?lang=${lang}`}>{t('toCabinet')}</a>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, downloadUrl, originalUrl, CABINET, type Item } from './api'
 import { fmt, lang, t, when } from './i18n'
+import { useSetup } from './System'
 import { Confirm, Header, tierName, toast } from './ui'
 
 type Filter = 'all' | 'ready' | 'drafts'
@@ -18,6 +19,8 @@ export function List() {
   }, [])
   useEffect(() => { load(); const i = setInterval(load, 8000); return () => clearInterval(i) }, [load])
 
+  const { setup } = useSetup(true)
+
   const remove = async (it: Item) => {
     try {
       const { undo } = it.id ? await api.remove(it.id) : await api.removeFile(it.file!)
@@ -33,7 +36,7 @@ export function List() {
 
   return (
     <>
-      <Header right={tierName(tier) && <span className="pill ok"><span className="dot" />{t('connected')} · {tierName(tier)}</span>} />
+      <Header warn={!!setup && !setup.ready} right={tierName(tier) && <span className="pill ok"><span className="dot" />{t('connected')} · {tierName(tier)}</span>} />
       <main className="page">
         <h1>{t('myClips')}</h1>
         <p className="sub">{t('listSub')}</p>

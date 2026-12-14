@@ -9,11 +9,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@remotion/google-fonts": "4.0.539",
-    "@remotion/player": "4.0.539",
+    "@hyperframes/player": "0.10.42",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "remotion": "4.0.539",
     "zundo": "2.3.0",
     "zustand": "5.0.8"
   },

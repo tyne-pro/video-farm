@@ -87,9 +87,20 @@
   .events .acts button { min-height: 26px; font-size: 12px; padding: 0 9px; }
   .events .det { color: var(--sec); font-size: 12.5px; margin: 4px 0 0; }
   pre { margin: 8px 0 0; max-height: 200px; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 11.5px/1.55 ui-monospace, Menlo, monospace; color: var(--mut); border: 1px solid var(--rule); border-radius: 10px; padding: 8px 10px; background: var(--bg); }
-  .checks { list-style: none; margin: 0 0 4px; padding: 0; }
-  .checks li { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 13px; }
-  .checks li span:not(.dot) { flex: 1; }
+  .parts { list-style: none; margin: 0 0 10px; padding: 0; }
+  .parts li { display: grid; grid-template-columns: 18px 1fr auto; gap: 0 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--rule); font-size: 13.5px; }
+  .parts li:last-child { border-bottom: 0; }
+  .parts svg { width: 18px; height: 18px; fill: none; stroke: var(--mut); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .parts .s-ok svg { stroke: rgb(var(--green)); }
+  .parts .s-working svg { stroke: rgb(var(--acc)); animation: turn 1s linear infinite; }
+  .parts .s-error svg, .parts .s-missing svg { stroke: rgb(var(--red)); }
+  .parts small { grid-column: 3; font-size: 12px; color: var(--mut); font-variant-numeric: tabular-nums; text-align: right; }
+  .parts .s-working small { color: rgb(var(--acc)); }
+  .parts .s-error small { color: rgb(var(--red)); }
+  .parts .bar { grid-column: 2 / -1; margin: 6px 0 0; height: 5px; }
+  .parts p { grid-column: 2 / -1; margin: 2px 0 0; font-size: 12.5px; color: var(--sec); }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  .lead { margin: -2px 0 8px; font-size: 13px; color: var(--sec); }
   .set { display: grid; gap: 10px; }
   .set .path { font-size: 12.5px; color: var(--sec); word-break: break-all; }
   .toggle { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
@@ -97,7 +108,7 @@
   .toast { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: var(--raised); border: 1px solid var(--rule); border-radius: 12px; padding: 8px 14px; font-size: 13px; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
   footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px; color: var(--mut); }
   footer button { background: none; border: 0; padding: 4px 0; color: var(--sec); text-decoration: underline; text-underline-offset: 3px; }
-  @media (prefers-reduced-motion: reduce) { .dot.wait { animation: none; } .bar i { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .dot.wait, .parts .s-working svg { animation: none; } .bar i { transition: none; } }
 </style>
 </head>
 <body>
@@ -147,6 +158,7 @@
     <button class="btn ghost" id="clips" data-t="clips"></button>
     <button class="btn ghost" id="done" data-t="done"></button>
   </div>
+  <button class="btn ghost" id="guides" data-t="guides"></button>
 
   <section class="card">
     <h2 data-t="disk"></h2>
@@ -171,9 +183,14 @@
     <pre id="tech" hidden></pre>
   </section>
 
-  <section class="card">
-    <h2 data-t="check"></h2>
-    <ul class="checks" id="checks"></ul>
+  <section class="card" id="sys" aria-live="polite">
+    <h2 id="sysTitle" data-t="check"></h2>
+    <p class="lead" id="sysLead" data-t="sysLead" hidden></p>
+    <ul class="parts" id="parts"></ul>
+    <div class="row">
+      <button class="small acc" id="fixBtn" data-t="fix"></button>
+      <button class="small" id="guideBtn" data-t="guide"></button>
+    </div>
   </section>
 
   <section class="card set">
@@ -197,7 +214,7 @@
     uk: { title: 'Ферма роликів', update: 'Оновити', updText: 'Є нова версія {v}', updating: 'Оновлюємо, програма перезапуститься…',
       generator: 'Генератор', cabinet: 'Кабінет', restart: 'Перезапустити',
       running: 'Працює', preparing: 'Готуємо програму', starting: 'Запускаємо…', stopped: 'Зупинено', error: 'Не запустився', idle: 'Запускаємо…',
-      hPreparing: 'Один раз, ~1.7 ГБ, 5–15 хвилин. Вікно можна закрити.', hError: 'Натисніть «Перезапустити».', hStopped: 'Натисніть «Перезапустити».', hRestarted: 'Перезапущено автоматично',
+      hPreparing: 'Один раз, ~2 ГБ, 5–15 хвилин. Вікно можна закрити.', hError: 'Натисніть «Перезапустити».', hStopped: 'Натисніть «Перезапустити».', hRestarted: 'Перезапущено автоматично',
       connected: 'Підключено', notConnected: 'Не підключено', connect: 'Підключити', disconnect: 'Відключити',
       now: 'Зараз', pausedTag: 'Черга на паузі', idleText: 'Зараз нічого не збирається. Створіть ролик на сторінці ферми.', idlePaused: 'Черга на паузі: нові ролики чекають.',
       pause: 'Пауза черги', resume: 'Продовжити', cancel: 'Скасувати', left: 'залишилось ~{t}', next: 'Далі в черзі', min: 'хв', sec: 'с',
@@ -209,13 +226,14 @@
       openClip: 'Відкрити', showFile: 'Показати', details: 'Подробиці', report: 'Скопіювати звіт для підтримки', copied: 'Звіт скопійовано: без ключів і особистих шляхів',
       tech: 'Технічний журнал', techEmpty: 'Технічний журнал порожній',
       check: 'Перевірка системи', c_model: 'Модель розпізнавання мови', c_render: 'Програма збирання відео', c_disk: 'Місце на диску', c_cabinet: 'Звʼязок із кабінетом', c_internet: 'Інтернет',
-      fix: 'Полагодити', fixing: 'Готуємо…',
+      fix: 'Полагодити', fixing: 'Лагоджу…',
+      sysTitle: 'Готуємо движок роликів', sysLead: 'Програма сама перевіряє і докачує все потрібне. Нічого вводити в терміналі не треба.', guide: 'Якщо щось не вийшло', guides: 'Гайди', q_node: 'Node.js', q_ffmpeg: 'FFmpeg', q_chrome: 'Браузер для рендеру', q_whisper: 'Розпізнавання мови', q_voice: 'Озвучка', q_disk: 'Місце на диску', q_test: 'Тестовий рендер', x_ok: 'готово', x_missing: 'немає', x_queued: 'у черзі', x_working: 'роблю', x_error: 'не вийшло', got: '{g} з {t} МБ', more: 'ще ~{t}', e_disk: 'Закінчилося місце на диску: очистіть кеш вище', e_network: 'Завантаження не пройшло. Перевірте інтернет і натисніть «Полагодити»', e_failed: 'Натисніть «Полагодити»: програма поставить цю частину заново', needDisk: 'Потрібно {n}, вільно {f}',
       settings: 'Налаштування', doneFolder: 'Папка «Готово»', change: 'Змінити', reset: 'Як було', autostart: 'Запускати разом із входом у систему',
       code: 'Код на GitHub', folder: 'Папка ферми', version: 'Версія', demo: 'Демо', premium: 'Premium', pro: 'Pro', of: 'з' },
     ru: { title: 'Ферма роликов', update: 'Обновить', updText: 'Есть новая версия {v}', updating: 'Обновляем, программа перезапустится…',
       generator: 'Генератор', cabinet: 'Кабинет', restart: 'Перезапустить',
       running: 'Работает', preparing: 'Готовим программу', starting: 'Запускаем…', stopped: 'Остановлен', error: 'Не запустился', idle: 'Запускаем…',
-      hPreparing: 'Один раз, ~1.7 ГБ, 5–15 минут. Окно можно закрыть.', hError: 'Нажмите «Перезапустить».', hStopped: 'Нажмите «Перезапустить».', hRestarted: 'Перезапущен автоматически',
+      hPreparing: 'Один раз, ~2 ГБ, 5–15 минут. Окно можно закрыть.', hError: 'Нажмите «Перезапустить».', hStopped: 'Нажмите «Перезапустить».', hRestarted: 'Перезапущен автоматически',
       connected: 'Подключён', notConnected: 'Не подключён', connect: 'Подключить', disconnect: 'Отключить',
       now: 'Сейчас', pausedTag: 'Очередь на паузе', idleText: 'Сейчас ничего не собирается. Создайте ролик на странице фермы.', idlePaused: 'Очередь на паузе: новые ролики ждут.',
       pause: 'Пауза очереди', resume: 'Продолжить', cancel: 'Отменить', left: 'осталось ~{t}', next: 'Дальше в очереди', min: 'мин', sec: 'с',
@@ -227,13 +245,14 @@
       openClip: 'Открыть', showFile: 'Показать', details: 'Подробнее', report: 'Скопировать отчёт для поддержки', copied: 'Отчёт скопирован: без ключей и личных путей',
       tech: 'Технический журнал', techEmpty: 'Технический журнал пуст',
       check: 'Проверка системы', c_model: 'Модель распознавания речи', c_render: 'Программа сборки видео', c_disk: 'Место на диске', c_cabinet: 'Связь с кабинетом', c_internet: 'Интернет',
-      fix: 'Починить', fixing: 'Готовим…',
+      fix: 'Починить', fixing: 'Чиню…',
+      sysTitle: 'Готовим движок роликов', sysLead: 'Программа сама проверяет и докачивает всё нужное. Ничего вводить в терминале не надо.', guide: 'Если что-то не вышло', guides: 'Гайды', q_node: 'Node.js', q_ffmpeg: 'FFmpeg', q_chrome: 'Браузер для рендера', q_whisper: 'Распознавание речи', q_voice: 'Озвучка', q_disk: 'Место на диске', q_test: 'Тестовый рендер', x_ok: 'готово', x_missing: 'нет', x_queued: 'в очереди', x_working: 'делаю', x_error: 'не вышло', got: '{g} из {t} МБ', more: 'ещё ~{t}', e_disk: 'Закончилось место на диске: очистите кеш выше', e_network: 'Загрузка не прошла. Проверьте интернет и нажмите «Починить»', e_failed: 'Нажмите «Починить»: программа поставит эту часть заново', needDisk: 'Нужно {n}, свободно {f}',
       settings: 'Настройки', doneFolder: 'Папка «Готово»', change: 'Изменить', reset: 'Как было', autostart: 'Запускать вместе со входом в систему',
       code: 'Код на GitHub', folder: 'Папка фермы', version: 'Версия', demo: 'Демо', premium: 'Premium', pro: 'Pro', of: 'из' },
     en: { title: 'Video farm', update: 'Update', updText: 'Version {v} is available', updating: 'Updating, the app will restart…',
       generator: 'Generator', cabinet: 'Cabinet', restart: 'Restart',
       running: 'Running', preparing: 'Preparing the app', starting: 'Starting…', stopped: 'Stopped', error: 'Did not start', idle: 'Starting…',
-      hPreparing: 'Once, ~1.7 GB, 5–15 minutes. You can close the window.', hError: 'Press Restart.', hStopped: 'Press Restart.', hRestarted: 'Restarted automatically',
+      hPreparing: 'Once, ~2 GB, 5–15 minutes. You can close the window.', hError: 'Press Restart.', hStopped: 'Press Restart.', hRestarted: 'Restarted automatically',
       connected: 'Connected', notConnected: 'Not connected', connect: 'Connect', disconnect: 'Disconnect',
       now: 'Now', pausedTag: 'Queue paused', idleText: 'Nothing is being made right now. Create a clip on the farm page.', idlePaused: 'The queue is paused: new clips are waiting.',
       pause: 'Pause queue', resume: 'Resume', cancel: 'Cancel', left: '~{t} left', next: 'Next in queue', min: 'min', sec: 's',
@@ -245,7 +264,8 @@
       openClip: 'Open', showFile: 'Show', details: 'Details', report: 'Copy report for support', copied: 'Report copied: no keys or personal paths',
       tech: 'Technical log', techEmpty: 'The technical log is empty',
       check: 'System check', c_model: 'Speech recognition model', c_render: 'Video render engine', c_disk: 'Disk space', c_cabinet: 'Cabinet connection', c_internet: 'Internet',
-      fix: 'Fix', fixing: 'Preparing…',
+      fix: 'Repair', fixing: 'Repairing…',
+      sysTitle: 'Getting the video engine ready', sysLead: 'The app checks and downloads everything it needs. There is nothing to type in a terminal.', guide: 'If something went wrong', guides: 'Guides', q_node: 'Node.js', q_ffmpeg: 'FFmpeg', q_chrome: 'Render browser', q_whisper: 'Speech recognition', q_voice: 'Voiceover', q_disk: 'Disk space', q_test: 'Test render', x_ok: 'ready', x_missing: 'missing', x_queued: 'queued', x_working: 'working', x_error: 'failed', got: '{g} of {t} MB', more: '~{t} left', e_disk: 'The disk is full: clear the cache above', e_network: 'The download failed. Check the internet and press Repair', e_failed: 'Press Repair: the app will install this part again', needDisk: '{n} needed, {f} free',
       settings: 'Settings', doneFolder: 'Finished clips folder', change: 'Change', reset: 'Default', autostart: 'Start when I log in',
       code: 'Code on GitHub', folder: 'Farm folder', version: 'Version', demo: 'Demo', premium: 'Premium', pro: 'Pro', of: 'of' },
   }
@@ -271,12 +291,15 @@
   let connected = false
   let current = null
   let paused = false
+  let firstRun = false
+  let net = []
 
   // Програма: стан генератора, кабінет, тариф, версія
   async function refreshApp() {
     const s = await invoke('farm_status').catch(() => null)
     if (!s) return
-    const phase = s.phase || 'idle'
+    // Генератор уже відповідає, але ще докачує свої частини
+    const phase = s.phase === 'running' && firstRun ? 'preparing' : s.phase || 'idle'
     $('genDot').className = 'dot ' + (DOT[phase] || 'wait')
     $('genText').textContent = t(phase)
     $('genHint').textContent = phase === 'preparing' ? t('hPreparing') : phase === 'error' ? t('hError') : phase === 'stopped' ? t('hStopped') : s.restarts ? t('hRestarted') : ''
@@ -330,9 +353,37 @@
     $('legend').innerHTML = parts.map(([k, c]) => `<span><i class="sw" style="background:${c}"></i>${t('p_' + k)}</span><span>${k === 'cache' ? d.human.cleanable : d.human[k]}</span>`).join('')
     $('clearBtn').textContent = t('clear', { s: d.human.cleanable })
     $('clearBtn').disabled = !d.cleanable
-    $('checks').innerHTML = s.checks.map((c) => `<li><span class="dot ${c.ok ? 'ok' : 'bad'}"></span><span>${t('c_' + c.id)}</span>${c.ok ? '' : c.fix ? `<button class="small acc" data-fix="${c.fix}">${s.repairing && c.fix === 'prepare' ? t('fixing') : t('fix')}</button>` : ''}</li>`).join('')
+    net = s.checks.filter((c) => c.id === 'cabinet' || c.id === 'internet')
     $('outDir').textContent = s.settings.outDir
     $('resetBtn').hidden = s.settings.outDir === s.settings.defaultOutDir
+  }
+
+  // Перевірка системи: що готово, що качається, що зламано. Поки не готово — картка стоїть першою
+  const ICON = { ok: '<circle cx="12" cy="12" r="9"/><path d="m8 12.4 2.7 2.6L16 9.5"/>', working: '<path d="M12 3a9 9 0 1 1-8.5 6"/>', queued: '<circle cx="12" cy="12" r="9" stroke-dasharray="2.5 4"/>', error: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.2M12 16.2v.1"/>' }
+  const gb = (n) => (n / 1024 ** 3).toFixed(1) + (lang === 'en' ? ' GB' : ' ГБ')
+  const part = (state, name, note, extra = '') => `<li class="s-${state}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[state] || ICON.error}</svg><span>${esc(name)}</span><small>${esc(note)}</small>${extra}</li>`
+  async function refreshSetup() {
+    const s = await api('/api/setup').catch(() => null)
+    clearTimeout(refreshSetup.t)
+    refreshSetup.t = setTimeout(refreshSetup, s && !s.running ? 10000 : 1000)
+    if (!s || !s.parts) return
+    const was = firstRun
+    firstRun = s.running && !s.ready
+    if (was !== firstRun) refreshApp()
+    const html = s.parts.map((p) => {
+      const mb = p.total > 1024 ** 2 && p.got
+      const note = p.state === 'working' && mb ? t('got', { g: Math.round(p.got / 1024 ** 2), t: Math.round(p.total / 1024 ** 2) }) + (p.eta ? ' · ' + t('more', { t: fmtLeft(p.eta) }) : '') : p.id === 'disk' && p.state !== 'ok' && s.free != null ? t('needDisk', { n: gb(s.needBytes), f: gb(s.free) }) : t('x_' + p.state)
+      const extra = p.state === 'working' && p.total ? `<div class="bar"><i style="width:${Math.min(100, (p.got || 0) / p.total * 100)}%"></i></div>` : p.state === 'error' ? `<p>${t('e_' + (p.error || 'failed'))}</p>` : ''
+      return part(p.state, t('q_' + p.id) + (p.id === 'node' && p.detail ? ' ' + String(p.detail).split('.')[0] : ''), note, extra)
+    }).concat(net.map((c) => part(c.ok ? 'ok' : 'missing', t('c_' + c.id), t(c.ok ? 'x_ok' : 'x_missing')))).join('')
+    if (refreshSetup.html !== html) $('parts').innerHTML = refreshSetup.html = html
+    const bad = !s.ready
+    $('sysTitle').textContent = t(s.running && bad ? 'sysTitle' : 'check')
+    $('sysLead').hidden = !bad
+    $('fixBtn').disabled = s.running
+    $('fixBtn').textContent = t(firstRun ? 'preparing' : s.running ? 'fixing' : 'fix')
+    const before = bad ? document.querySelector('.grid2') : document.querySelector('.set')
+    if ($('sys').nextElementSibling !== before) before.before($('sys'))
   }
 
   // Події на мові вікна
@@ -366,15 +417,16 @@
     if (b.dataset.edit) invoke('open_link', { path: `${GEN}/studio/?lang=${lang}#/edit/${b.dataset.edit}` })
     if (b.dataset.show) post(`/api/projects/file/reveal?name=${encodeURIComponent(b.dataset.show)}`)
     if (b.dataset.det) { const p = $('det' + b.dataset.det); p.hidden = !p.hidden }
-    if (b.dataset.fix === 'prepare') { await post('/api/repair'); refreshSystem(true) }
-    if (b.dataset.fix === 'cache') $('clearBtn').click()
-    if (b.dataset.fix === 'connect') invoke('open_link', { path: '/tools/farm#app' })
     if (b.dataset.f !== undefined && b.classList.contains('chip')) {
       filter = b.dataset.f
       document.querySelectorAll('.tabs .chip').forEach((c) => c.classList.toggle('on', c === b))
       refreshEvents()
     }
   })
+  const studio = (hash = '') => invoke('open_link', { path: `${GEN}/studio/?lang=${lang}&theme=${matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'}${hash}` })
+  $('fixBtn').onclick = async () => { $('fixBtn').disabled = true; await post('/api/repair').catch(() => null); refreshSetup() }
+  $('guideBtn').onclick = () => studio('#/guides/help')
+  $('guides').onclick = () => studio('#/guides')
   $('pauseBtn').onclick = async () => { await post('/api/queue/pause', { paused: !paused }); refreshQueue(); refreshEvents() }
   $('cancelBtn').onclick = async () => { if (current) await post(`/api/jobs/${current.id}/cancel`); refreshQueue() }
   $('clearBtn').onclick = async () => { const r = await post('/api/cache/clear'); $('clearRes').textContent = t('cleared', { s: r.human }); refreshSystem(true); refreshEvents() }
@@ -391,14 +443,14 @@
   $('open').onclick = () => invoke('open_link', { path: '/tools/farm' })
   $('cabBtn').onclick = () => (connected ? invoke('farm_disconnect').then(refreshApp) : invoke('open_link', { path: '/tools/farm#app' }))
   $('done').onclick = () => invoke('open_place', { place: 'done' })
-  $('clips').onclick = () => invoke('open_link', { path: `${GEN}/studio/?lang=${lang}&theme=${matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'}` })
+  $('clips').onclick = () => studio()
   $('folder').onclick = () => invoke('open_place', { place: 'data' })
   $('restart').onclick = () => invoke('farm_restart').then(refreshApp)
   $('code').onclick = () => invoke('open_link', { path: 'https://github.com/tyne-pro/video-farm' })
 
   invoke('get_autostart').then((on) => { $('autostart').checked = !!on }).catch(() => {})
   refreshApp().then(checkUpdate)
-  refreshQueue(); refreshSystem(); refreshEvents()
+  refreshQueue(); refreshSystem(); refreshSetup(); refreshEvents()
   setInterval(refreshQueue, 1000)
   setInterval(refreshApp, 3000)
   setInterval(refreshEvents, 3000)

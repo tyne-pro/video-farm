@@ -3,9 +3,11 @@ import { createRoot } from 'react-dom/client'
 import './styles.css'
 import { List } from './List'
 import { Editor } from './Editor'
+import { Guides } from './Guides'
+import { System } from './System'
 import { Toasts } from './ui'
 
-// Дві сторінки: #/ — мої ролики, #/edit/<id> — редактор
+// Сторінки: #/ — мої ролики, #/edit/<id> — редактор, #/system — перевірка системи, #/guides — гайди
 function useRoute() {
   const [hash, setHash] = useState(location.hash)
   useEffect(() => {
@@ -19,9 +21,11 @@ function useRoute() {
 function App() {
   const hash = useRoute()
   const edit = hash.match(/^#\/edit\/([a-f0-9]{6,32})/)
+  const guide = hash.match(/^#\/guides(?:\/(\w+))?/)
+  useEffect(() => { window.scrollTo(0, 0) }, [hash])
   return (
     <>
-      {edit ? <Editor key={edit[1]} id={edit[1]} /> : <List />}
+      {edit ? <Editor key={edit[1]} id={edit[1]} /> : hash.startsWith('#/system') ? <System /> : guide ? <Guides id={guide[1] || null} /> : <List />}
       <Toasts />
     </>
   )
