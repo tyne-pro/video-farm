@@ -9,6 +9,7 @@ import { synthesize } from '../lib/tts.mjs'
 import { renderProject, DATA, CACHE } from '../lib/pipeline.mjs'
 import { ensureChrome } from '../lib/chrome.mjs'
 import { storeProject } from '../lib/projects.mjs'
+import { layoutFor, outputSize } from '../engine/compose.js'
 import { allowed, applyAuto, autoMenu, autoStyle } from '../engine/style.js'
 
 const report = { started: new Date().toISOString(), platform: process.platform, arch: process.arch, steps: {} }
@@ -33,6 +34,14 @@ await step('auto-style', () => {
   const out = applyAuto({ capAnim: 'pop', cta: 'Mine' }, autoStyle(ai, 'pro'), ['capAnim', 'cta'])
   same('keep', [out.capAnim, out.cta, out.hookAnim, out.preset], ['pop', 'Mine', 'kinetic', 'magazine'])
   same('none', applyAuto({ capAnim: 'pop' }, null), { capAnim: 'pop' })
+})
+await step('layout', () => {
+  // Заголовок темы стоит над субтитрами, а не на них
+  for (const format of ['9:16', '4:5', '1:1', '16:9']) for (const slides of [false, true]) {
+    const box = layoutFor(format, slides)
+    const bottom = outputSize(format, '1080p').height - box.heading.bottom
+    if (bottom > box.captions.top) throw new Error(`heading over captions: ${format} slides=${slides} ${bottom} > ${box.captions.top}`)
+  }
 })
 await step('render-engine', async () => ({ browser: path.basename(await ensureChrome(DATA)) }))
 await step('speech', async () => {

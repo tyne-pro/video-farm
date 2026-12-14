@@ -500,7 +500,7 @@
     })
     return function (t) {
       list.forEach(function (x) {
-        var f = (t - x.h.start) * FR, end = 1.8 * FR, on = f >= 0 && t < x.h.start + x.h.dur
+        var f = (t - x.h.start) * FR, end = 1.8 * FR, on = f >= 0 && t < x.h.start + x.h.dur && !(nodes.ctaOn && P.mode !== 'cut')
         if (!on) { show(x.n, false); return }
         set(x.n, 'visibility', 'visible')
         set(x.n, 'opacity', String(num(lerp(f, [0, 3, end - 5, end], [0, 1, 1, 0]))))

@@ -31,7 +31,7 @@ const BASE = {
     hook: { left: 80, top: 260, width: 920, height: 760, size: 116 },
     heading: { cx: 540, bottom: 760, size: 72 }, roller: { top: 1770, size: 100 },
     chip: { left: 36, top: 120 }, mark: { right: 36, top: 120, bottom: 210 }, cta: { cy: 520, size: 84 },
-    slides: { captions: { left: 80, top: 760, width: 920, height: 520, align: 'center', size: 76, lineSize: 92, blockWidth: 900 }, meme: { cx: 540, cy: 1380, max: 420 } },
+    slides: { captions: { left: 80, top: 760, width: 920, height: 520, align: 'center', size: 76, lineSize: 92, blockWidth: 900 }, heading: { cx: 540, bottom: 1180, size: 72 }, meme: { cx: 540, cy: 1380, max: 420 } },
   },
   '4:5': {
     captions: { left: 90, top: 930, width: 900, height: 270, align: 'center', size: 58, lineSize: 80, blockWidth: 840 },
@@ -39,7 +39,7 @@ const BASE = {
     hook: { left: 80, top: 170, width: 920, height: 620, size: 108 },
     heading: { cx: 540, bottom: 440, size: 64 }, roller: { top: 1236, size: 84 },
     chip: { left: 36, top: 56 }, mark: { right: 36, top: 56, bottom: 150 }, cta: { cy: 420, size: 78 },
-    slides: { captions: { left: 80, top: 450, width: 920, height: 450, align: 'center', size: 72, lineSize: 86, blockWidth: 900 }, meme: { cx: 540, cy: 1060, max: 290 } },
+    slides: { captions: { left: 80, top: 450, width: 920, height: 450, align: 'center', size: 72, lineSize: 86, blockWidth: 900 }, heading: { cx: 540, bottom: 920, size: 64 }, meme: { cx: 540, cy: 1060, max: 290 } },
   },
   '1:1': {
     captions: { left: 90, top: 730, width: 900, height: 220, align: 'center', size: 54, lineSize: 72, blockWidth: 860 },
@@ -47,7 +47,7 @@ const BASE = {
     hook: { left: 80, top: 130, width: 920, height: 520, size: 100 },
     heading: { cx: 540, bottom: 370, size: 58 }, roller: { top: 984, size: 74 },
     chip: { left: 32, top: 44 }, mark: { right: 32, top: 44, bottom: 120 }, cta: { cy: 360, size: 72 },
-    slides: { captions: { left: 80, top: 340, width: 920, height: 400, align: 'center', size: 66, lineSize: 78, blockWidth: 900 }, meme: { cx: 540, cy: 860, max: 230 } },
+    slides: { captions: { left: 80, top: 340, width: 920, height: 400, align: 'center', size: 66, lineSize: 78, blockWidth: 900 }, heading: { cx: 540, bottom: 758, size: 58 }, meme: { cx: 540, cy: 860, max: 230 } },
   },
   '16:9': {
     captions: { left: 260, top: 760, width: 1400, height: 200, align: 'center', size: 58, lineSize: 76, blockWidth: 1240 },
@@ -55,7 +55,7 @@ const BASE = {
     hook: { left: 260, top: 150, width: 1400, height: 600, size: 124 },
     heading: { cx: 960, bottom: 340, size: 64 }, roller: { top: 984, size: 74 },
     chip: { left: 44, top: 44 }, mark: { right: 44, top: 44, bottom: 110 }, cta: { cy: 400, size: 84 },
-    slides: { captions: { left: 260, top: 330, width: 1400, height: 420, align: 'center', size: 78, lineSize: 94, blockWidth: 1300 }, meme: { cx: 1640, cy: 830, max: 300 } },
+    slides: { captions: { left: 260, top: 330, width: 1400, height: 420, align: 'center', size: 78, lineSize: 94, blockWidth: 1300 }, heading: { cx: 960, bottom: 768, size: 64 }, meme: { cx: 1640, cy: 830, max: 300 } },
   },
 }
 
