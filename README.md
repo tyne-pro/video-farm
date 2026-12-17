@@ -5,7 +5,7 @@
 - Монтаж іде на вашому комп’ютері. Відео нікуди не завантажуються.
 - Програма слухає лише цей комп’ютер (127.0.0.1:4747).
 - Усередині вже є Node.js, ffmpeg і генератор. Решту (браузер для рендеру, модель мови, озвучку) програма сама докачує під час першого запуску, а кнопка «Полагодити» ставить наново тільки зламане. Перелік бібліотек і їхні ліцензії — у NOTICE.txt усередині програми.
-- Версія генератора **35a8914ed93c**. Результат перевірки VirusTotal показано на сторінці інструмента.
+- Версія генератора **efc585a3879a**. Результат перевірки VirusTotal показано на сторінці інструмента.
 
 ### Mac (Apple Silicon, macOS 13.5 і новіші)
 
@@ -35,7 +35,7 @@ irm https://raw.githubusercontent.com/tyne-pro/video-farm/main/install.ps1 | iex
 - Editing runs on your computer. Videos are not uploaded anywhere.
 - The app listens only on this computer (127.0.0.1:4747).
 - It already carries Node.js, ffmpeg and the generator. On first start it downloads the rest by itself (render browser, speech model, voiceover), and the Fix button reinstalls only what is broken. The libraries and their licences are listed in NOTICE.txt inside the app.
-- Generator version **35a8914ed93c**. The VirusTotal result is shown on the tool page.
+- Generator version **efc585a3879a**. The VirusTotal result is shown on the tool page.
 
 ### Mac (Apple Silicon, macOS 13.5 or newer)
 

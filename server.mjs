@@ -25,6 +25,7 @@ import { applyEdits } from './lib/plan.mjs'
 import { loadMemes } from './lib/memes.mjs'
 import { PORTAL, savedKey, portalMe, portalRefund } from './lib/portal.mjs'
 import { t } from './lib/i18n.mjs'
+import { analyzeReference, fetchImages, fetchReference, referenceBrief, refUrlOk } from './lib/reference.mjs'
 
 const PORT = Number(process.env.FARM_PORT || 4747)
 const HOST = '127.0.0.1'
@@ -524,6 +525,83 @@ async function deskApi(req, res, url, parts) {
   return json(res, 404, { error: 'not found' })
 }
 
+
+// --- «Повторити за прикладом»: разбор ролика-примера на этом компьютере ---------------------------
+// POST /api/reference {url} или PUT /api/reference/upload?name= (файл) → { id }; GET /api/reference/:id — ход и итог.
+const refs = new Map()
+const KEEP = new Set(['hook', 'rhythm', 'text', 'transitions', 'duration'])
+
+function publicRef(r) {
+  const a = r.analysis && { ...r.analysis, thumbs: r.analysis.thumbs.map((x) => ({ start: x.start, url: assetUrl(path.join(r.dir, x.file)) })) }
+  return { id: r.id, state: r.state, step: r.step, progress: r.progress, code: r.code || null, analysis: a || null }
+}
+
+function startRef({ url, file }) {
+  const id = crypto.randomBytes(6).toString('hex')
+  const dir = path.join(WORK, `ref-${id}`)
+  fs.mkdirSync(dir, { recursive: true })
+  const r = { id, dir, state: 'working', step: url ? 'download' : 'cuts', progress: 0, analysis: null, code: null, createdAt: Date.now() }
+  refs.set(id, r)
+  if (refs.size > 30) refs.delete(refs.keys().next().value)
+  ;(async () => {
+    try {
+      const src = file || await fetchReference({ url, dir, cacheDir: CACHE, onProgress: (p) => { r.progress = p } })
+      r.analysis = await analyzeReference({ file: src, dir, cacheDir: CACHE, onStep: (step, p) => { r.step = step; r.progress = p } })
+      fs.rmSync(src, { force: true }) // сам пример больше не нужен: остаются миниатюры и описание
+      r.state = 'done'
+      note(`Приклад розібрано: ${r.analysis.shots} планів, ${r.analysis.duration} с`)
+    } catch (e) {
+      r.state = 'error'
+      r.code = e?.code || 'analyze'
+      note(`Приклад не розібрано: ${e?.message || e}`)
+    }
+  })()
+  return r
+}
+
+async function referenceApi(req, res, url, parts) {
+  if (req.method === 'POST' && parts.length === 2) {
+    const body = await readJson(req)
+    const link = refUrlOk(body?.url)
+    if (!link) return json(res, 400, { error: 'url' })
+    return json(res, 200, publicRef(startRef({ url: link })))
+  }
+  // Фото-пост / карусель по ссылке: картинки отдаём кабинету, разбирает их браузер
+  if (req.method === 'POST' && parts[2] === 'images') {
+    const body = await readJson(req)
+    const link = refUrlOk(body?.url)
+    if (!link) return json(res, 400, { error: 'url' })
+    const dir = path.join(WORK, `ref-img-${crypto.randomBytes(6).toString('hex')}`)
+    try {
+      const { files, caption } = await fetchImages({ url: link, dir, cacheDir: CACHE })
+      note(`Карусель-приклад завантажено: ${files.length} слайдів`)
+      return json(res, 200, { images: files.map(assetUrl), caption })
+    } catch (e) {
+      note(`Карусель-приклад не завантажено: ${e?.message || e}`)
+      return json(res, 422, { error: e?.code || 'download' })
+    }
+  }
+  if (req.method === 'PUT' && parts[2] === 'upload') {
+    const id = crypto.randomBytes(6).toString('hex')
+    const tmp = path.join(WORK, `ref-upload-${id}${(path.extname(cleanName(url.searchParams.get('name'))) || '.mp4').toLowerCase()}`)
+    fs.mkdirSync(WORK, { recursive: true })
+    await new Promise((resolve, reject) => { const ws = fs.createWriteStream(tmp); req.pipe(ws); ws.on('finish', resolve); ws.on('error', reject); req.on('error', reject) })
+    return json(res, 200, publicRef(startRef({ file: tmp })))
+  }
+  const r = refs.get(parts[2])
+  if (!r) return json(res, 404, { error: 'no reference' })
+  if (req.method === 'GET') return json(res, 200, publicRef(r))
+  return json(res, 405, { error: 'method' })
+}
+
+/** Опции задания: краткое описание примера и ритм, если выбран разобранный пример */
+function referenceOption(raw) {
+  const r = raw && refs.get(String(raw.id || ''))
+  if (!r?.analysis) return null
+  const keep = (Array.isArray(raw.keep) ? raw.keep : []).map(String).filter((k) => KEEP.has(k))
+  return { brief: referenceBrief(r.analysis, keep), keep, rhythm: r.analysis.rhythm, duration: r.analysis.duration, avgShot: r.analysis.avgShot, hookEnd: r.analysis.hookEnd }
+}
+
 const cleanName = (name) => String(name || 'file').replace(/[^\p{L}\p{N}._-]+/gu, '_').slice(-80)
 
 const server = http.createServer(async (req, res) => {
@@ -575,6 +653,7 @@ const server = http.createServer(async (req, res) => {
       await ensureSfx(SFX_DIR)
       return sendBuffer(req, res, sfxTrack(url.search, events, durationSec), 'audio/wav')
     }
+    if (parts[0] === 'api' && parts[1] === 'reference') return referenceApi(req, res, url, parts)
     if (parts[0] === 'api' && parts[1] === 'brand') return brandApi(req, res, parts)
     if (parts[0] === 'api' && parts[1] === 'projects') return projectsApi(req, res, url, parts)
     if (parts[0] === 'api' && ['queue', 'system', 'events', 'cache', 'report', 'techlog', 'settings', 'setup', 'repair'].includes(parts[1])) return deskApi(req, res, url, parts)
@@ -638,6 +717,8 @@ const server = http.createServer(async (req, res) => {
         // Стиль, движение и накладки; что из этого открыто на тарифе, решает сборка
         style: body.style && typeof body.style === 'object' ? body.style : null,
         output: resolveOutput(body.output, 'pro'),
+        // «Повторити за прикладом»: описание и ритм разобранного примера
+        reference: referenceOption(body.reference),
       }
       job.state = 'queued'
       job.say('files', { n: (job.files.video ? 1 : 0) + job.files.items.length })
